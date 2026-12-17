@@ -2,8 +2,8 @@ const nodemailer = require('nodemailer')
 
 let mailTransporter = nodemailer.createTransport({
 	host: process.env.NODE_MAILER_HOST,
-	port: 465,
-	secure: true,
+	port: 587,
+	secure: false,
 	auth: {
 		user: process.env.NODE_MAILER_USER,
 		pass: process.env.NODE_MAILER_PASS,
