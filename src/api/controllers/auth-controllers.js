@@ -3,7 +3,7 @@ const HttpError = require('../error/http-error')
 const { generateToken } = require('../middleware/authentication')
 const jwt = require('jsonwebtoken')
 const { checkIfEmail, placeHolderAvatar } = require('../helper/utils')
-const mailTransporter = require('../../config/mailTransporter')
+const { sendEmail } = require('../../config/mailTransporter')
 
 const TokenAge = 30 * 24 * 60 * 60 * 1000
 
@@ -250,21 +250,59 @@ function removeUsedToken() {
 
 function isTokenExpired(token) {
 	const decodedToken = jwt.decode(token, { complete: true })
-	const expirationTime = decodedToken.payload.exp
+	const expirationTime = decodedToken?.payload?.exp
+	if (!expirationTime) return true
 	const currentTime = Date.now() / 1000 // convert to seconds
 	return currentTime > expirationTime
+}
+
+/**
+ * Validates a password-reset JWT and ensures it has not already been consumed.
+ */
+function verifyResetToken(token) {
+	if (!token) {
+		throw new HttpError('Token is required!', 401)
+	}
+
+	if (alreadyUsedToken.includes(token)) {
+		throw new HttpError('Link already used!', 400)
+	}
+
+	return jwt.verify(token, process.env.JWT_SECRET)
+}
+
+/**
+ * Maps JWT and reset-token failures to explicit HTTP errors before forwarding to Express.
+ */
+function handleResetTokenError(err, next) {
+	if (err instanceof HttpError) {
+		return next(err)
+	}
+	if (err instanceof jwt.TokenExpiredError) {
+		return next(new HttpError('Link expired!', 401))
+	}
+	if (err instanceof jwt.JsonWebTokenError) {
+		return next(new HttpError('Invalid token!', 401))
+	}
+	console.error(err)
+	return next(new HttpError())
 }
 
 exports.forgotPassword = async (req, res, next) => {
 	try {
 		removeUsedToken()
-		const { email } = req.body
+		const email = req.body.email.trim().toLowerCase()
 
-		const user = await User.findOne({ email: email })
+		const user = await User.findOne({ email })
 
 		if (!user) {
 			const error = new HttpError('Email not found in our record!', 404)
 			return next(error)
+		}
+
+		const origin = (process.env.ALLOWED_ORIGIN || '').replace(/\/+$/, '')
+		if (!origin) {
+			throw new Error('ALLOWED_ORIGIN is not configured')
 		}
 
 		const token = await generateToken(
@@ -275,25 +313,17 @@ exports.forgotPassword = async (req, res, next) => {
 			'10m'
 		)
 
-		const url = `${process.env.ALLOWED_ORIGIN}/reset-password?token=${token}`
+		const url = `${origin}/reset-password?token=${token}`
 
-		let mailOptions = {
-			from: 'nor666108.com',
+		const info = await sendEmail({
 			to: email,
 			subject: 'Safar Password Reset Link',
-			text: `Click the following link to reset your password.\nNote: Link is valid for 10 minutes. \n\n${url}`,
-		}
-
-		mailTransporter.sendMail(mailOptions, (error, info) => {
-			if (error) {
-				console.log(error)
-				const error = new HttpError()
-				return next(error)
-			} else {
-				console.log('Email sent: ' + info.response)
-				res.json({ message: 'Email sent!', ok: true })
-			}
+			text: `Click the following link to reset your password.\nNote: Link is valid for 10 minutes.\n\n${url}`,
+			html: `<p>Click the following link to reset your password.</p><p><strong>Note:</strong> Link is valid for 10 minutes.</p><p><a href="${url}">${url}</a></p>`,
 		})
+
+		console.log('Email sent:', info?.messageId || 'ok')
+		return res.json({ message: 'Email sent!', ok: true })
 	} catch (err) {
 		console.error(err)
 		const error = new HttpError()
@@ -304,31 +334,14 @@ exports.forgotPassword = async (req, res, next) => {
 exports.verifyTokenForResetPass = async (req, res, next) => {
 	try {
 		removeUsedToken()
-		const { token } = req.params
-
-		if (!token) {
-			const error = new HttpError('Token is required!', 401)
-			return next(error)
-		}
-
-		if (alreadyUsedToken.includes(token)) {
-			const error = new HttpError('Link already used!', 400)
-			return next(error)
-		}
-
-		await jwt.verify(token, process.env.JWT_SECRET)
+		verifyResetToken(req.params.token)
 
 		res.json({
 			message: 'Verified successfully!',
 			ok: true,
 		})
 	} catch (err) {
-		if (err instanceof jwt.JsonWebTokenError) {
-			const error = new HttpError('Invalid token!')
-			return next(error)
-		}
-		const error = new HttpError()
-		return next(error)
+		return handleResetTokenError(err, next)
 	}
 }
 
@@ -338,17 +351,7 @@ exports.resetPassword = async (req, res, next) => {
 		const { token } = req.params
 		const { new_password } = req.body
 
-		if (!token) {
-			const error = new HttpError('Token is required!', 401)
-			return next(error)
-		}
-
-		if (alreadyUsedToken.includes(token)) {
-			const error = new HttpError('Link already used!', 400)
-			return next(error)
-		}
-
-		const { userId } = await jwt.verify(token, process.env.JWT_SECRET)
+		const { userId } = verifyResetToken(token)
 
 		const foundUser = await User.findById(userId).select('+password')
 
@@ -368,11 +371,6 @@ exports.resetPassword = async (req, res, next) => {
 			ok: true,
 		})
 	} catch (err) {
-		if (err instanceof jwt.JsonWebTokenError) {
-			const error = new HttpError('Invalid token!')
-			return next(error)
-		}
-		const error = new HttpError()
-		return next(error)
+		return handleResetTokenError(err, next)
 	}
 }

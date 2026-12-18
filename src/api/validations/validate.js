@@ -5,9 +5,9 @@ const validate = (req, res, next) => {
 	const errors = validationResult(req)
 	if (!errors.isEmpty()) {
 		const error = new HttpError(errors.array(), 422)
-		next(error)
+		return next(error)
 	}
-	next()
+	return next()
 }
 
 module.exports = validate
