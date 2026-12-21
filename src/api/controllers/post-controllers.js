@@ -23,6 +23,11 @@ exports.createPost = async (req, res, next) => {
 			return next(error)
 		}
 
+		if (!req.file) {
+			const error = new HttpError('Post image is required!', 400)
+			return next(error)
+		}
+
 		const imagePath = await compressImage(req.file.path)
 		const result = await uploadToCloudinary(imagePath)
 		const thumbImageUrl = cloudinaryUrlTransformer(result.secure_url, 'square')

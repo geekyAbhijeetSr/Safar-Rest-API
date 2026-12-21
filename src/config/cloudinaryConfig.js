@@ -1,10 +1,16 @@
+const path = require('path')
 const cloudinary = require('cloudinary').v2
 const sharp = require('sharp')
-const { nano_id } = require('../api/helper/utils')
-const { removeLocalFile } = require('../api/helper/utils')
+const {
+	COMPRESSED_UPLOAD_DIR,
+	ensureUploadDirs,
+	nano_id,
+	removeLocalFile,
+} = require('../api/helper/utils')
 
-const rootFolder = 'Safar/'
-const UPLOAD_DIR = process.env.ENV === 'production' ? '/tmp' : './uploads'
+sharp.concurrency(1)
+
+const rootFolder = 'Safar'
 
 cloudinary.config({
 	cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -13,20 +19,27 @@ cloudinary.config({
 })
 
 exports.uploadToCloudinary = async (localFilePath, folder) => {
-	try {
-		const cloudinaryFolder = folder
-			? `${rootFolder}/${folder}/`
-			: `${rootFolder}/`
+	if (!localFilePath) {
+		throw new Error('Missing local file path for Cloudinary upload')
+	}
 
+	const cloudinaryFolder = folder ? `${rootFolder}/${folder}` : rootFolder
+
+	try {
 		const result = await cloudinary.uploader.upload(localFilePath, {
 			folder: cloudinaryFolder,
 		})
 
-		removeLocalFile(localFilePath)
+		if (!result?.secure_url || !result?.public_id) {
+			throw new Error('Cloudinary upload did not return expected asset metadata')
+		}
+
 		return result
 	} catch (err) {
+		console.error('Cloudinary upload failed:', err)
+		throw err
+	} finally {
 		removeLocalFile(localFilePath)
-		console.error(err)
 	}
 }
 
@@ -42,26 +55,31 @@ exports.compressImage = async (
 	width = 1080,
 	height
 ) => {
-	try {
-		const chars = '0123456789'
-		const newName = `img_${await nano_id(12, chars)}.avif`
-		const newPath = `${UPLOAD_DIR}/compressed/${newName}`
+	ensureUploadDirs()
+	const chars = '0123456789'
+	const newName = `img_${await nano_id(12, chars)}.avif`
+	const newPath = path.join(COMPRESSED_UPLOAD_DIR, newName)
 
+	try {
 		await sharp(localFilePath)
 			.resize(width, height)
 			.toFormat('avif')
 			.avif({ quality })
 			.toFile(newPath)
 
-		removeLocalFile(localFilePath)
-
 		return newPath
 	} catch (err) {
-		console.error(err)
+		console.error('Image compression failed:', err)
+		throw err
+	} finally {
+		removeLocalFile(localFilePath)
 	}
 }
 
 exports.cloudinaryUrlTransformer = (url, type) => {
+	if (typeof url !== 'string' || !url.includes('upload/')) {
+		throw new Error('Invalid Cloudinary URL: missing upload/ segment')
+	}
 	const index = url.indexOf('upload/') + 7
 	const urlSlice1 = url.slice(0, index)
 	const urlSlice2 = url.slice(index)

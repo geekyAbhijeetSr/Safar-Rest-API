@@ -1,10 +1,12 @@
 const multer = require('multer')
-const fs = require('fs')
 const HttpError = require('../api/error/http-error')
 const path = require('path')
-const { nano_id, removeOldFiles } = require('../api/helper/utils')
-
-const UPLOAD_DIR = process.env.ENV === 'production' ? '/tmp' : './uploads'
+const {
+	UPLOAD_DIR,
+	ensureUploadDirs,
+	nano_id,
+	removeOldFiles,
+} = require('../api/helper/utils')
 
 const errorMessage = {
 	LIMIT_FILE_SIZE: 'File size should not be more than 5MB',
@@ -24,16 +26,14 @@ const errorMessage = {
 
 const storage = multer.diskStorage({
 	destination: function (req, file, cb) {
-		if (!fs.existsSync(`${UPLOAD_DIR}/compressed`)) {
-			fs.mkdirSync(`${UPLOAD_DIR}/compressed`, { recursive: true })
-		}
+		ensureUploadDirs()
 		cb(null, UPLOAD_DIR)
 	},
 	filename: async function (req, file, cb) {
 		const ext = path.extname(file.originalname)
 		if (!ext) {
 			req.multerError = errorMessage['FILE_TYPE_ERROR']
-			cb(null, false)
+			return cb(null, false)
 		}
 		const chars = '0123456789'
 		const newName = `img_${await nano_id(12, chars)}`

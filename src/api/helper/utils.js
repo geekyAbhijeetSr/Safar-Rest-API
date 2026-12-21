@@ -1,7 +1,24 @@
 const fs = require('fs')
+const os = require('os')
 const path = require('path')
 
+const UPLOAD_DIR =
+	process.env.ENV === 'production'
+		? path.join(os.tmpdir(), 'safar-uploads')
+		: './uploads'
+const COMPRESSED_UPLOAD_DIR = path.join(UPLOAD_DIR, 'compressed')
+
+exports.UPLOAD_DIR = UPLOAD_DIR
+exports.COMPRESSED_UPLOAD_DIR = COMPRESSED_UPLOAD_DIR
+
+exports.ensureUploadDirs = () => {
+	if (!fs.existsSync(COMPRESSED_UPLOAD_DIR)) {
+		fs.mkdirSync(COMPRESSED_UPLOAD_DIR, { recursive: true })
+	}
+}
+
 const removeLocalFile = async filePath => {
+	if (!filePath) return
 	try {
 		fs.unlink(filePath, err => {
 			if (err && err.code == 'ENOENT') {
@@ -23,16 +40,28 @@ const removeOldFiles = (dir, milliseconds = 86400000, recursive = false) => {
 	// 86400000 ms == 24 hours
 	if (!fs.existsSync(dir)) return
 
-	const files_n_dirs_array = fs.readdirSync(dir)
+	let files_n_dirs_array
+	try {
+		files_n_dirs_array = fs.readdirSync(dir)
+	} catch (err) {
+		console.error(`Failed to read directory ${dir}:`, err.message)
+		return
+	}
 
 	files_n_dirs_array.forEach(file_or_dir => {
 		const path_ = path.join(dir, file_or_dir)
-		const stats = fs.statSync(path_)
+		let stats
+		try {
+			stats = fs.statSync(path_)
+		} catch (err) {
+			if (err.code !== 'ENOENT') {
+				console.error(`Failed to stat ${path_}:`, err.message)
+			}
+			return
+		}
 
-		const now = new Date()
-		const time = milliseconds
-
-		if (stats.isFile() && now - stats.mtime >= time) {
+		const now = Date.now()
+		if (stats.isFile() && now - stats.mtimeMs >= milliseconds) {
 			removeLocalFile(path_)
 		} else if (stats.isDirectory() && recursive) {
 			removeOldFiles(path_, milliseconds, recursive)
